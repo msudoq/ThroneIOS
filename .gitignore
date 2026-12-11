@@ -1,0 +1,23 @@
+# macOS & Xcode
+.DS_Store
+*.xcuserstate
+*.xcuserdatad/
+xcuserdata/
+DerivedData/
+build/
+dist/
+ThroneIOS.xcodeproj/
+*.ipa
+*.dSYM.zip
+*.dSYM
+
+# Generated core framework & downloaded build assets
+Frameworks/ThroneCore.xcframework/
+ThroneApp/Resources/Assets/routeprofiles/
+ThroneApp/Resources/Assets/sb-dashboard/
+ThroneApp/Resources/Assets/schema/
+
+# Temporary / local overrides
+Config/Local.xcconfig
+.build/
+*.log

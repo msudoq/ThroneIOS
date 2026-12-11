@@ -1,0 +1,169 @@
+name: ThroneIOS
+options:
+  bundleIdPrefix: com.msudoq
+  deploymentTarget:
+    iOS: "16.0"
+  xcodeVersion: "16.0"
+  createIntermediateGroups: true
+  defaultConfig: Release
+
+configFiles:
+  Debug: Config/Base.xcconfig
+  Release: Config/Base.xcconfig
+
+settings:
+  base:
+    SWIFT_VERSION: "5.10"
+    IPHONEOS_DEPLOYMENT_TARGET: "16.0"
+    TARGETED_DEVICE_FAMILY: "1,2"
+    ENABLE_BITCODE: NO
+    CODE_SIGN_STYLE: Manual
+    DEVELOPMENT_TEAM: ""
+
+targets:
+  ThroneApp:
+    type: application
+    platform: iOS
+    deploymentTarget: "16.0"
+    sources:
+      - path: Shared/Common
+      - path: Shared/Core
+      - path: ThroneApp
+        excludes:
+          - "Info.plist"
+          - "Resources/Assets/**"
+      - path: ThroneApp/Resources/Assets
+        type: folder
+        buildPhase: resources
+    info:
+      path: ThroneApp/Info.plist
+    entitlements:
+      path: Entitlements/ThroneApp.entitlements
+    settings:
+      base:
+        PRODUCT_NAME: Throne
+        PRODUCT_BUNDLE_IDENTIFIER: $(APP_BUNDLE_ID)
+        INFOPLIST_FILE: ThroneApp/Info.plist
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        CODE_SIGN_ENTITLEMENTS: Entitlements/ThroneApp.entitlements
+        OTHER_LDFLAGS:
+          - "$(inherited)"
+          - "-ObjC"
+          - "-lc++"
+          - "-lresolv"
+          - "-lsqlite3"
+    dependencies:
+      - target: PacketTunnel
+        embed: true
+      - target: ThroneWidget
+        embed: true
+      - framework: Frameworks/ThroneCore.xcframework
+        embed: false
+      - sdk: NetworkExtension.framework
+      - sdk: Network.framework
+      - sdk: WidgetKit.framework
+      - sdk: AppIntents.framework
+      - sdk: AVFoundation.framework
+      - sdk: WebKit.framework
+      - sdk: Security.framework
+      - sdk: SystemConfiguration.framework
+      - sdk: libsqlite3.tbd
+      - sdk: libresolv.tbd
+      - sdk: libc++.tbd
+
+  PacketTunnel:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "16.0"
+    sources:
+      - path: Shared/Common
+      - path: Shared/Core
+      - path: PacketTunnel
+        excludes:
+          - "Info.plist"
+    info:
+      path: PacketTunnel/Info.plist
+    entitlements:
+      path: Entitlements/PacketTunnel.entitlements
+    settings:
+      base:
+        PRODUCT_NAME: PacketTunnel
+        PRODUCT_BUNDLE_IDENTIFIER: $(APP_BUNDLE_ID).tunnel
+        INFOPLIST_FILE: PacketTunnel/Info.plist
+        CODE_SIGN_ENTITLEMENTS: Entitlements/PacketTunnel.entitlements
+        APPLICATION_EXTENSION_API_ONLY: YES
+        OTHER_LDFLAGS:
+          - "$(inherited)"
+          - "-ObjC"
+          - "-lc++"
+          - "-lresolv"
+          - "-lsqlite3"
+    dependencies:
+      - framework: Frameworks/ThroneCore.xcframework
+        embed: false
+      - sdk: NetworkExtension.framework
+      - sdk: Network.framework
+      - sdk: Security.framework
+      - sdk: SystemConfiguration.framework
+      - sdk: libsqlite3.tbd
+      - sdk: libresolv.tbd
+      - sdk: libc++.tbd
+
+  ThroneWidget:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "16.0"
+    sources:
+      - path: Shared/Common
+      - path: ThroneWidget
+        excludes:
+          - "Info.plist"
+    info:
+      path: ThroneWidget/Info.plist
+    entitlements:
+      path: Entitlements/ThroneWidget.entitlements
+    settings:
+      base:
+        PRODUCT_NAME: ThroneWidget
+        PRODUCT_BUNDLE_IDENTIFIER: $(APP_BUNDLE_ID).widget
+        INFOPLIST_FILE: ThroneWidget/Info.plist
+        CODE_SIGN_ENTITLEMENTS: Entitlements/ThroneWidget.entitlements
+        APPLICATION_EXTENSION_API_ONLY: YES
+    dependencies:
+      - sdk: WidgetKit.framework
+      - sdk: SwiftUI.framework
+      - sdk: AppIntents.framework
+      - sdk: NetworkExtension.framework
+      - sdk: libsqlite3.tbd
+
+  ThroneTests:
+    type: bundle.unit-test
+    platform: iOS
+    deploymentTarget: "16.0"
+    sources:
+      - path: Shared/Common
+      - path: ThroneTests
+    settings:
+      base:
+        PRODUCT_NAME: ThroneTests
+        PRODUCT_BUNDLE_IDENTIFIER: $(APP_BUNDLE_ID).tests
+        GENERATE_INFOPLIST_FILE: YES
+    dependencies:
+      - sdk: libsqlite3.tbd
+      - sdk: NetworkExtension.framework
+
+schemes:
+  ThroneApp:
+    build:
+      targets:
+        ThroneApp: all
+        PacketTunnel: all
+        ThroneWidget: all
+  ThroneTests:
+    build:
+      targets:
+        ThroneTests: [testing]
+    test:
+      targets:
+        - ThroneTests

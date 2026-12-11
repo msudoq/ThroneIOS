@@ -1,0 +1,206 @@
+name: Build Unsigned IPA
+
+on:
+  push:
+    branches:
+      - main
+      - dev
+      - "feat/**"
+  pull_request:
+    branches:
+      - main
+      - dev
+  workflow_dispatch:
+    inputs:
+      bundle_id:
+        description: "Optional Bundle ID override (default from throne.properties)"
+        required: false
+        default: ""
+      publish_release:
+        description: "Create a GitHub Release with the unsigned IPA"
+        type: boolean
+        default: false
+      release_tag:
+        description: "Release tag (e.g. v1.0.0) if publish_release is true"
+        required: false
+        default: ""
+
+concurrency:
+  group: build-ipa-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+jobs:
+  build-ipa:
+    name: Build ThroneCore & Unsigned IPA
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Load build properties
+        id: props
+        shell: bash
+        run: |
+          set -euo pipefail
+          source throne.properties
+          BUNDLE_ID="${{ inputs.bundle_id }}"
+          if [ -z "$BUNDLE_ID" ]; then
+            BUNDLE_ID="$APP_BUNDLE_ID"
+          fi
+          {
+            echo "app_version=$APP_VERSION"
+            echo "build_number=$BUILD_NUMBER"
+            echo "bundle_id=$BUNDLE_ID"
+            echo "throne_core_ref=$THRONE_CORE_REF"
+            echo "go_version=$GO_VERSION"
+            echo "gomobile_version=$GOMOBILE_VERSION"
+            echo "ios_target=$IOS_DEPLOYMENT_TARGET"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Restore cached ThroneCore.xcframework
+        id: core-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            Frameworks/ThroneCore.xcframework
+            ThroneApp/Resources/Assets/schema/sing-box.json
+          key: throne-core-ios-${{ steps.props.outputs.throne_core_ref }}-${{ hashFiles('CorePatch/**', 'scripts/build_core_ios.sh', 'throne.properties') }}
+
+      - name: Setup Go
+        if: steps.core-cache.outputs.cache-hit != 'true'
+        uses: actions/setup-go@v5
+        with:
+          go-version: ${{ steps.props.outputs.go_version }}
+          cache: false
+
+      - name: Cache Go modules
+        if: steps.core-cache.outputs.cache-hit != 'true'
+        uses: actions/cache@v4
+        with:
+          path: ~/go/pkg/mod
+          key: go-mod-throne-ios-${{ steps.props.outputs.throne_core_ref }}
+          restore-keys: |
+            go-mod-throne-ios-
+
+      - name: Install sagernet/gomobile
+        if: steps.core-cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          go install github.com/sagernet/gomobile/cmd/gomobile@${{ steps.props.outputs.gomobile_version }}
+          go install github.com/sagernet/gomobile/cmd/gobind@${{ steps.props.outputs.gomobile_version }}
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+
+      - name: Build ThroneCore.xcframework
+        if: steps.core-cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: bash scripts/build_core_ios.sh
+
+      - name: Print ThroneCore Objective-C header summary
+        shell: bash
+        run: |
+          set -euo pipefail
+          HDR="Frameworks/ThroneCore.xcframework/ios-arm64/ThroneCore.framework/Headers/Mobile.objc.h"
+          if [ -f "$HDR" ]; then
+            echo "=== Mobile.objc.h (first 250 lines) ==="
+            head -n 250 "$HDR"
+          fi
+
+      - name: Fetch routeprofiles and sing-box-dashboard assets
+        shell: bash
+        run: bash scripts/fetch_assets.sh
+
+      - name: Install XcodeGen
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            brew install xcodegen
+          fi
+          xcodegen --version
+
+      - name: Generate Xcode project
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcodegen generate --spec project.yml
+
+      - name: Run Shared unit tests on iOS Simulator
+        shell: bash
+        run: |
+          set -euo pipefail
+          SIM_DEST="$(xcrun simctl list devices available iPhone | grep -m1 'iPhone' | sed -E 's/.*\(([0-9A-F-]+)\).*/\1/' || true)"
+          if [ -n "$SIM_DEST" ]; then
+            echo "Running ThroneTests on Simulator ID: $SIM_DEST"
+            xcodebuild test-without-building -version >/dev/null 2>&1 || true
+            xcodebuild test \
+              -project ThroneIOS.xcodeproj \
+              -scheme ThroneTests \
+              -destination "platform=iOS Simulator,id=$SIM_DEST" \
+              CODE_SIGNING_ALLOWED=NO \
+              APP_BUNDLE_ID="${{ steps.props.outputs.bundle_id }}"
+          else
+            echo "::warning::No available iPhone simulator found; skipping simulator unit tests"
+          fi
+
+      - name: Build unsigned iOS app (arm64)
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcodebuild build \
+            -project ThroneIOS.xcodeproj \
+            -scheme ThroneApp \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            ARCHS=arm64 \
+            ONLY_ACTIVE_ARCH=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            AD_HOC_CODE_SIGNING_ALLOWED=NO \
+            APP_BUNDLE_ID="${{ steps.props.outputs.bundle_id }}" \
+            MARKETING_VERSION="${{ steps.props.outputs.app_version }}" \
+            CURRENT_PROJECT_VERSION="${{ steps.props.outputs.build_number }}"
+
+      - name: Package unsigned IPA
+        shell: bash
+        env:
+          APP_BUNDLE_ID_OVERRIDE: ${{ steps.props.outputs.bundle_id }}
+          APP_VERSION_OVERRIDE: ${{ steps.props.outputs.app_version }}
+          BUILD_NUMBER_OVERRIDE: ${{ steps.props.outputs.build_number }}
+        run: bash scripts/package_ipa.sh
+
+      - name: Upload unsigned IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ThroneIOS-${{ steps.props.outputs.app_version }}-unsigned-ipa
+          path: dist/
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload ThroneCore headers artifact (diagnostics)
+        uses: actions/upload-artifact@v4
+        with:
+          name: ThroneCore-headers
+          path: Frameworks/ThroneCore.xcframework/ios-arm64/ThroneCore.framework/Headers/
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Publish GitHub Release
+        if: ${{ inputs.publish_release == true }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG="${{ inputs.release_tag }}"
+          if [ -z "$TAG" ]; then
+            TAG="v${{ steps.props.outputs.app_version }}"
+          fi
+          gh release create "$TAG" dist/* \
+            --title "Throne for iOS $TAG (Unsigned IPA)" \
+            --notes "Unsigned iOS IPA built from commit \`${GITHUB_SHA}\` with ThroneCore \`${{ steps.props.outputs.throne_core_ref }}\`." \
+            --latest
