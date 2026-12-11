@@ -229,4 +229,46 @@ final class ThroneTests: XCTestCase {
             }
         }
     }
+
+    func testTunnelIPCMessagesAndSnapshotPersistence() throws {
+        let messages: [TunnelIPCMessage] = [
+            .status,
+            .logs(maxLines: 200),
+            .selectOutbound(groupTag: "proxy", outboundTag: "node-1"),
+            .setClashMode(mode: "global"),
+            .autoSelectorAction(tag: "auto", action: "pin", member: "m1"),
+            .testRoute(domain: "example.com", ip: "", port: 443, network: "tcp"),
+            .submitVPNChallenge(tag: "ovpn", id: "c1", answerJSON: "{}"),
+            .resetNetwork,
+            .freeMemory
+        ]
+        for msg in messages {
+            let encoded = try JSONEncoder().encode(msg)
+            let decoded = try JSONDecoder().decode(TunnelIPCMessage.self, from: encoded)
+            XCTAssertEqual(try JSONEncoder().encode(decoded), encoded)
+        }
+
+        let snap = TunnelStatusSnapshot(
+            state: .connected,
+            activeProfileId: 42,
+            activeProfileName: "TestNode",
+            activeProfileType: "VLESS",
+            activeRouteName: "Bypass LAN & RU",
+            uplinkTotalBytes: 1024,
+            downlinkTotalBytes: 4096,
+            clashMode: "rule",
+            clashAPIPort: 9091
+        )
+        let resp = TunnelIPCResponse(ok: true, status: snap)
+        let respData = try JSONEncoder().encode(resp)
+        let decodedResp = try JSONDecoder().decode(TunnelIPCResponse.self, from: respData)
+        XCTAssertTrue(decodedResp.ok)
+        XCTAssertEqual(decodedResp.status?.activeProfileId, 42)
+        XCTAssertEqual(decodedResp.status?.activeProfileName, "TestNode")
+
+        SharedTunnelStateStore.saveSnapshot(snap)
+        let loaded = SharedTunnelStateStore.loadSnapshot()
+        XCTAssertEqual(loaded.activeProfileId, 42)
+        XCTAssertEqual(loaded.state, .connected)
+    }
 }
