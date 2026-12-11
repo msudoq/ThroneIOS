@@ -224,7 +224,11 @@ private struct DashboardWebContainer: UIViewRepresentable {
 
     func makeUIView(context: Context) -> WKWebView {
         let web = WKWebView()
-        if let localHTML = Bundle.main.url(forResource: "index", withExtension: "html", subdirectory: "Assets/dashboard") {
+        let candidates = [
+            Bundle.main.url(forResource: "index", withExtension: "html", subdirectory: "Assets/sb-dashboard"),
+            Bundle.main.url(forResource: "index", withExtension: "html", subdirectory: "Assets/dashboard")
+        ]
+        if let localHTML = candidates.compactMap({ $0 }).first {
             let query = "hostname=127.0.0.1&port=\(port)&secret=\(secret.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "")"
             var comps = URLComponents(url: localHTML, resolvingAgainstBaseURL: false)
             comps?.query = query
