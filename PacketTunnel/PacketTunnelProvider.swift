@@ -419,16 +419,20 @@ public final class PacketTunnelProvider: NEPacketTunnelProvider {
             req.ip = ip
             req.port = port > 0 ? port : 443
             req.network = network.isEmpty ? "tcp" : network
-            do {
-                let raw = try instance.testRoute(req)
-                return TunnelIPCResponse(ok: true, routeTest: parseRouteTestResult(raw), rawJSON: raw)
-            } catch {
-                return TunnelIPCResponse(ok: false, error: error.localizedDescription)
+            var err: NSError?
+            let raw = instance.testRoute(req, error: &err)
+            if let err {
+                return TunnelIPCResponse(ok: false, error: err.localizedDescription)
             }
+            return TunnelIPCResponse(ok: true, routeTest: parseRouteTestResult(raw), rawJSON: raw)
 
         case .vpnAuthStatus:
-            if let instance = coreInstance, let raw = try? instance.vpnStatus(0), !raw.isEmpty {
-                return TunnelIPCResponse(ok: true, rawJSON: raw)
+            var vpnErr: NSError?
+            if let instance = coreInstance {
+                let raw = instance.vpnStatus(0, error: &vpnErr)
+                if vpnErr == nil && !raw.isEmpty {
+                    return TunnelIPCResponse(ok: true, rawJSON: raw)
+                }
             }
             stateLock.lock()
             let cached = latestVPNStatusJSON

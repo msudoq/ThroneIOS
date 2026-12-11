@@ -292,13 +292,13 @@ final class TunnelPlatformInterface: NSObject, MobilePlatformInterfaceProtocol, 
 
     // MARK: - Platform Stubs (iOS)
 
-    func autoDetectInterfaceControl(_ fd: Int32) throws {}
-    func usePlatformAutoDetectInterfaceControl() -> Bool { false }
+    func autoDetectControl(_ fd: Int32) throws {}
+    func usePlatformAutoDetectControl() -> Bool { false }
     func useProcFS() -> Bool { false }
     func localDNSTransport() -> MobileLocalDNSTransportProtocol? { nil }
     func readWIFIState() -> MobileWIFIState? { nil }
     func clearDNSCache() {}
-    func sendNotification(_ notification: MobileNotification?) throws {}
+    func send(_ notification: MobileNotification?) throws {}
     func cancelNotification(_ identifier: String?, typeID: Int32) throws {}
 
     func findConnectionOwner(
@@ -311,7 +311,7 @@ final class TunnelPlatformInterface: NSObject, MobilePlatformInterfaceProtocol, 
         MobileConnectionOwner()
     }
 
-    func packageNamesByUid(_ uid: Int32) throws -> MobileStringIteratorProtocol {
+    func packageNames(byUid uid: Int32) throws -> MobileStringIteratorProtocol {
         SwiftStringIterator([])
     }
 }
