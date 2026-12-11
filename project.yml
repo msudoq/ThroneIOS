@@ -50,9 +50,6 @@ targets:
         OTHER_LDFLAGS:
           - "$(inherited)"
           - "-ObjC"
-          - "-lc++"
-          - "-lresolv"
-          - "-lsqlite3"
     dependencies:
       - target: PacketTunnel
         embed: true
@@ -60,6 +57,8 @@ targets:
         embed: true
       - framework: Frameworks/ThroneCore.xcframework
         embed: false
+      - sdk: UIKit.framework
+      - sdk: CFNetwork.framework
       - sdk: NetworkExtension.framework
       - sdk: Network.framework
       - sdk: WidgetKit.framework
@@ -92,16 +91,15 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: $(APP_BUNDLE_ID).tunnel
         INFOPLIST_FILE: PacketTunnel/Info.plist
         CODE_SIGN_ENTITLEMENTS: Entitlements/PacketTunnel.entitlements
-        APPLICATION_EXTENSION_API_ONLY: YES
+        APPLICATION_EXTENSION_API_ONLY: NO
         OTHER_LDFLAGS:
           - "$(inherited)"
           - "-ObjC"
-          - "-lc++"
-          - "-lresolv"
-          - "-lsqlite3"
     dependencies:
       - framework: Frameworks/ThroneCore.xcframework
         embed: false
+      - sdk: UIKit.framework
+      - sdk: CFNetwork.framework
       - sdk: NetworkExtension.framework
       - sdk: Network.framework
       - sdk: Security.framework

@@ -68,6 +68,7 @@ jobs:
             Frameworks/ThroneCore.xcframework
             ThroneApp/Resources/Assets/schema/sing-box.json
           key: throne-core-ios-${{ steps.props.outputs.throne_core_ref }}-${{ hashFiles('CorePatch/**', 'scripts/build_core_ios.sh', 'throne.properties') }}
+          save-always: true
 
       - name: Setup Go
         if: steps.core-cache.outputs.cache-hit != 'true'
@@ -84,6 +85,7 @@ jobs:
           key: go-mod-throne-ios-${{ steps.props.outputs.throne_core_ref }}
           restore-keys: |
             go-mod-throne-ios-
+          save-always: true
 
       - name: Install sagernet/gomobile
         if: steps.core-cache.outputs.cache-hit != 'true'
