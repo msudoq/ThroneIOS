@@ -185,9 +185,14 @@ public final class VPNTunnelController: ObservableObject, @unchecked Sendable {
             throw TunnelControllerError.missingActiveProfile
         }
         let routeId = SharedTunnelStateStore.activeRouteId
-        let routeProfile = (try db.fetchRouteProfile(id: routeId))
-            ?? (try db.fetchRouteProfiles().first)
-            ?? RoutePresets.bypassLanAndRU()
+        let routeProfile: RouteProfile
+        if let fetched = try db.fetchRouteProfile(id: routeId) {
+            routeProfile = fetched
+        } else if let first = try db.fetchRouteProfiles().first {
+            routeProfile = first
+        } else {
+            routeProfile = RoutePresets.bypassLanAndRU()
+        }
         try await startTunnel(profile: profile, routeProfile: routeProfile, settings: settings, allProfiles: allProfiles)
     }
 
