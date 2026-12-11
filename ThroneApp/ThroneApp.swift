@@ -2,31 +2,81 @@ import SwiftUI
 
 @main
 struct ThroneApp: App {
+    @StateObject private var appState = AppState()
+
     var body: some Scene {
         WindowGroup {
-            BootstrapView()
+            MainTabView()
+                .environmentObject(appState)
+                .preferredColorScheme(appState.colorScheme)
+                .onAppear {
+                    appState.reloadAll()
+                    appState.startPolling()
+                }
+                .onOpenURL { url in
+                    if url.scheme?.lowercased() == "throne" && url.host?.lowercased() == "toggle" {
+                        Task { await appState.toggleVPN() }
+                    } else {
+                        appState.handleOpenURL(url)
+                    }
+                }
+                .alert(
+                    appState.isRussian ? "Ошибка" : "Error",
+                    isPresented: Binding(
+                        get: { appState.errorMessage != nil },
+                        set: { if !$0 { appState.errorMessage = nil } }
+                    )
+                ) {
+                    Button("OK", role: .cancel) { appState.errorMessage = nil }
+                } message: {
+                    Text(appState.errorMessage ?? "")
+                }
+                .overlay(alignment: .bottom) {
+                    if let toast = appState.toastMessage {
+                        Text(toast)
+                            .font(.subheadline.weight(.medium))
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 10)
+                            .background(.ultraThickMaterial)
+                            .clipShape(Capsule())
+                            .shadow(radius: 6)
+                            .padding(.bottom, 64)
+                            .task(id: toast) {
+                                try? await Task.sleep(nanoseconds: 2_200_000_000)
+                                if appState.toastMessage == toast {
+                                    appState.toastMessage = nil
+                                }
+                            }
+                    }
+                }
         }
     }
 }
 
-private struct BootstrapView: View {
-    private let versionInfo = CoreVersionInfo.current()
+private struct MainTabView: View {
+    @EnvironmentObject private var appState: AppState
 
     var body: some View {
-        NavigationStack {
-            List {
-                Section("ThroneCore") {
-                    LabeledContent("sing-box", value: versionInfo.singBoxVersion)
-                    LabeledContent("Xray", value: versionInfo.xrayVersion)
-                    LabeledContent("Go Runtime", value: versionInfo.goVersion)
+        TabView {
+            ProfilesTabView()
+                .tabItem {
+                    Label(appState.t("tab.profiles"), systemImage: "shield.lefthalf.filled")
                 }
-                Section("Environment") {
-                    LabeledContent("Bundle ID", value: AppEnvironment.mainBundleIdentifier)
-                    LabeledContent("Tunnel ID", value: AppEnvironment.tunnelBundleIdentifier)
-                    LabeledContent("App Group", value: AppEnvironment.appGroupIdentifier)
+
+            RoutingTabView()
+                .tabItem {
+                    Label(appState.t("tab.routing"), systemImage: "arrow.triangle.branch")
                 }
-            }
-            .navigationTitle("Throne")
+
+            ToolsTabView()
+                .tabItem {
+                    Label(appState.t("tab.tools"), systemImage: "wrench.and.screwdriver")
+                }
+
+            SettingsTabView()
+                .tabItem {
+                    Label(appState.t("tab.settings"), systemImage: "gearshape")
+                }
         }
     }
 }
