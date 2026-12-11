@@ -179,6 +179,9 @@ public enum ThrBackupArchive {
             }
             for g in groups { _ = try targetDatabase.saveGroup(g) }
             for p in profiles { _ = try targetDatabase.saveProfile(p) }
+            try targetDatabase.connection.execute(
+                "UPDATE entity_ids SET group_last_id = COALESCE((SELECT MAX(id) FROM groups), 0), profile_last_id = COALESCE((SELECT MAX(id) FROM profiles), 0);"
+            )
         }
 
         if effective.routes {
@@ -188,12 +191,18 @@ public enum ThrBackupArchive {
                 try targetDatabase.connection.executeUnlocked("DELETE FROM route_profiles;")
             }
             for r in routes { _ = try targetDatabase.saveRouteProfile(r) }
+            try targetDatabase.connection.execute(
+                "UPDATE entity_ids SET route_profile_last_id = COALESCE((SELECT MAX(id) FROM route_profiles), 1);"
+            )
         }
 
         if effective.otp {
             let otps = try sourceDB.fetchOTPProfiles()
             try targetDatabase.connection.execute("DELETE FROM otp_profiles;")
             for o in otps { _ = try targetDatabase.saveOTPProfile(o) }
+            try targetDatabase.connection.execute(
+                "UPDATE entity_ids SET otp_profile_last_id = COALESCE((SELECT MAX(id) FROM otp_profiles), 0);"
+            )
         }
 
         if effective.settings {

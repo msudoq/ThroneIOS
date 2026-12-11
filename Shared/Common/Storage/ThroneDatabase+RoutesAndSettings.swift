@@ -33,8 +33,7 @@ extension ThroneDatabase {
         let now = Int64(Date().timeIntervalSince1970)
         return try connection.transaction {
             var copy = route
-            let existing = try connection.queryUnlocked("SELECT id FROM route_profiles WHERE id = ? LIMIT 1;", bindings: [.int(route.id)])
-            if existing.isEmpty && route.id <= 0 {
+            if copy.id <= 0 {
                 copy.id = try nextId(column: "route_profile_last_id")
                 copy.createdAt = now
             }

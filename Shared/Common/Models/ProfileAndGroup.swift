@@ -88,7 +88,7 @@ public struct ProxyGroup: Identifiable, Codable, Equatable, Sendable {
     public var isSubscription: Bool { !url.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
     public init(
-        id: Int64 = 0,
+        id: Int64 = -1,
         name: String = "Default",
         archive: Bool = false,
         skipAutoUpdate: Bool = false,

@@ -53,8 +53,7 @@ public final class ThroneDatabase: @unchecked Sendable {
         let now = Int64(Date().timeIntervalSince1970)
         return try connection.transaction {
             var copy = group
-            let existing = try connection.queryUnlocked("SELECT id FROM groups WHERE id = ? LIMIT 1;", bindings: [.int(group.id)])
-            if existing.isEmpty && group.id <= 0 {
+            if copy.id < 0 {
                 copy.id = try nextId(column: "group_last_id")
                 copy.createdAt = now
             }
