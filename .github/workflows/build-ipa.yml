@@ -129,6 +129,7 @@ jobs:
         run: |
           set -euo pipefail
           xcodegen generate --spec project.yml
+          git diff --exit-code -- ThroneApp/Info.plist PacketTunnel/Info.plist ThroneWidget/Info.plist Entitlements/
 
       - name: Run Shared unit tests on iOS Simulator
         shell: bash
@@ -202,7 +203,11 @@ jobs:
           if [ -z "$TAG" ]; then
             TAG="v${{ steps.props.outputs.app_version }}"
           fi
-          gh release create "$TAG" dist/* \
-            --title "Throne for iOS $TAG (Unsigned IPA)" \
-            --notes "Unsigned iOS IPA built from commit \`${GITHUB_SHA}\` with ThroneCore \`${{ steps.props.outputs.throne_core_ref }}\`." \
-            --latest
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
+          else
+            gh release create "$TAG" dist/* \
+              --title "Throne for iOS $TAG (Unsigned IPA)" \
+              --notes "Unsigned iOS IPA built from commit \`${GITHUB_SHA}\` with ThroneCore \`${{ steps.props.outputs.throne_core_ref }}\`." \
+              --latest
+          fi

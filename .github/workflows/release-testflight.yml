@@ -103,6 +103,7 @@ jobs:
             brew install xcodegen
           fi
           xcodegen generate --spec project.yml
+          git diff --exit-code -- ThroneApp/Info.plist PacketTunnel/Info.plist ThroneWidget/Info.plist Entitlements/
 
       - name: Install Apple Distribution certificate and Provisioning Profiles
         shell: bash

@@ -35,10 +35,6 @@ targets:
       - path: ThroneApp/Resources/Assets
         type: folder
         buildPhase: resources
-    info:
-      path: ThroneApp/Info.plist
-    entitlements:
-      path: Entitlements/ThroneApp.entitlements
     settings:
       base:
         PRODUCT_NAME: Throne
@@ -81,10 +77,6 @@ targets:
       - path: PacketTunnel
         excludes:
           - "Info.plist"
-    info:
-      path: PacketTunnel/Info.plist
-    entitlements:
-      path: Entitlements/PacketTunnel.entitlements
     settings:
       base:
         PRODUCT_NAME: PacketTunnel
@@ -117,10 +109,6 @@ targets:
       - path: ThroneWidget
         excludes:
           - "Info.plist"
-    info:
-      path: ThroneWidget/Info.plist
-    entitlements:
-      path: Entitlements/ThroneWidget.entitlements
     settings:
       base:
         PRODUCT_NAME: ThroneWidget

@@ -7,6 +7,37 @@ final class ThroneTests: XCTestCase {
         XCTAssertTrue(AppEnvironment.appGroupIdentifier.hasPrefix("group."))
     }
 
+    func testProvisionedAppGroupsExtraction() {
+        let plistXML = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+        <plist version="1.0">
+        <dict>
+            <key>Entitlements</key>
+            <dict>
+                <key>com.apple.security.application-groups</key>
+                <array>
+                    <string>group.com.cert.shared</string>
+                    <string>group.*</string>
+                    <string>group.com.vendor.*</string>
+                </array>
+            </dict>
+        </dict>
+        </plist>
+        """
+        var cmsData = Data([0x30, 0x82, 0x01, 0x02, 0x06, 0x09, 0x2A, 0x86])
+        cmsData.append(Data(plistXML.utf8))
+        cmsData.append(Data([0x31, 0x00, 0x04, 0x02, 0xAA, 0xBB]))
+
+        let extracted = AppEnvironment.extractProvisionedAppGroups(from: cmsData, mainBundleId: "com.example.throne")
+        XCTAssertEqual(extracted, [
+            "group.com.cert.shared",
+            "group.com.example.throne",
+            "group.com.vendor.com.example.throne",
+            "group.com.vendor.throne"
+        ])
+    }
+
     func testDatabaseCRUDAndDeduplication() throws {
         let dbURL = FileManager.default.temporaryDirectory.appendingPathComponent("throne_test_\(UUID().uuidString).db")
         defer { try? FileManager.default.removeItem(at: dbURL) }
