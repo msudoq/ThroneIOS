@@ -14,16 +14,20 @@ public struct SubscriptionFetchResult: Sendable {
     }
 }
 
-public enum SubscriptionFetchError: Error, LocalizedError {
-    case invalidURL(String)
+public enum SubscriptionFetchError: Error, LocalizedError, Equatable {
+    case invalidURL
     case httpError(Int)
     case emptyResponse
+    case webPage
+    case noProfiles
 
     public var errorDescription: String? {
         switch self {
-        case .invalidURL(let u): return "Invalid subscription URL: \(u)"
+        case .invalidURL: return "Enter a valid HTTP or HTTPS subscription URL."
         case .httpError(let code): return "HTTP status \(code)"
-        case .emptyResponse: return "Empty subscription response"
+        case .emptyResponse: return "The subscription returned an empty response."
+        case .webPage: return "The link opened a web page. Use the direct subscription link."
+        case .noProfiles: return "No supported servers were found in this subscription."
         }
     }
 }
@@ -34,11 +38,8 @@ public enum SubscriptionFetcher {
     private static let hwidDefaultsKey = "ThroneIOS.SubscriptionHWID"
 
     public static func fetch(url rawURL: String, settings: ThroneSettings) async throws -> SubscriptionFetchResult {
-        let trimmed = rawURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let url = URL(string: trimmed),
-              let scheme = url.scheme?.lowercased(),
-              scheme == "http" || scheme == "https" else {
-            throw SubscriptionFetchError.invalidURL(rawURL)
+        guard let url = SubscriptionLink(rawURL)?.url else {
+            throw SubscriptionFetchError.invalidURL
         }
 
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 25)
@@ -64,13 +65,29 @@ public enum SubscriptionFetcher {
         guard let http = response as? HTTPURLResponse else {
             throw SubscriptionFetchError.emptyResponse
         }
+        return try parseResponse(data, response: http, xrayPreference: settings.xrayVlessPreference)
+    }
+
+    static func parseResponse(_ data: Data, response http: HTTPURLResponse, xrayPreference: Int) throws -> SubscriptionFetchResult {
         guard (200...299).contains(http.statusCode) else {
             throw SubscriptionFetchError.httpError(http.statusCode)
         }
-        guard let body = String(data: data, encoding: .utf8),
-              !body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            throw SubscriptionFetchError.emptyResponse
+        guard let text = String(data: data, encoding: .utf8) else { throw SubscriptionFetchError.noProfiles }
+        let body = text.trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: "\u{FEFF}")))
+        guard !body.isEmpty else { throw SubscriptionFetchError.emptyResponse }
+        if body.hasPrefix("<") {
+            throw SubscriptionFetchError.webPage
         }
+        let profiles = ProxyLinkParser.parse(text: body, xrayVlessPreference: xrayPreference).filter { profile in
+            let config = profile.config
+            switch profile.type {
+            case .custom: return config.customKind == "xray_outbound" && !config.customConfigJSON.isEmpty
+            case .openvpn: return !config.ovpnConfig.isEmpty
+            case .direct, .chain, .autoselector: return false
+            default: return !config.server.isEmpty && (1...65535).contains(config.serverPort)
+            }
+        }
+        guard !profiles.isEmpty else { throw SubscriptionFetchError.noProfiles }
 
         let headers = normalizedHeaders(http)
         var meta = SubMetadata()
@@ -87,8 +104,6 @@ public enum SubscriptionFetcher {
             meta.announce = decodeHeaderValue(announceRaw)
         }
         let title = headers["profile-title"].map(decodeHeaderValue)
-        let profiles = ProxyLinkParser.parse(text: body, xrayVlessPreference: settings.xrayVlessPreference)
-
         return SubscriptionFetchResult(profiles: profiles, metadata: meta, title: title, rawText: body)
     }
 

@@ -19,6 +19,8 @@ public final class AppState: ObservableObject {
 
     @Published public var searchText: String = ""
     @Published public var isBusy: Bool = false
+    @Published private(set) var isUpdatingSubscription = false
+    @Published var pendingSubscription: SubscriptionLink?
     @Published public var toastMessage: String?
     @Published public var errorMessage: String?
 
@@ -105,11 +107,9 @@ public final class AppState: ObservableObject {
         do {
             settings = db.loadSettings()
             groups = try db.fetchGroups(includeArchived: false)
-            if !groups.contains(where: { $0.id == selectedGroupId }) {
-                selectedGroupId = groups.contains(where: { $0.id == settings.currentGroupId })
-                    ? settings.currentGroupId
-                    : (groups.first?.id ?? 0)
-            }
+            selectedGroupId = groups.contains(where: { $0.id == settings.currentGroupId })
+                ? settings.currentGroupId
+                : (groups.first?.id ?? 0)
             profiles = try db.fetchProfiles(groupId: selectedGroupId)
             allProfiles = try db.fetchProfiles()
             routes = try db.fetchRouteProfiles()
@@ -120,6 +120,7 @@ public final class AppState: ObservableObject {
     }
 
     public func selectGroup(_ id: Int64) {
+        if selectedGroupId != id { searchText = "" }
         selectedGroupId = id
         settings.currentGroupId = id
         saveSettingsQuietly()
@@ -221,8 +222,7 @@ public final class AppState: ObservableObject {
     public func saveGroup(_ group: ProxyGroup) {
         do {
             let saved = try db.saveGroup(group)
-            selectedGroupId = saved.id
-            reloadAll()
+            selectGroup(saved.id)
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -231,8 +231,7 @@ public final class AppState: ObservableObject {
     public func deleteGroup(id: Int64) {
         do {
             try db.deleteGroup(id: id)
-            selectedGroupId = 0
-            reloadAll()
+            selectGroup(0)
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -256,7 +255,15 @@ public final class AppState: ObservableObject {
 
     // MARK: - Import & Subscriptions
 
-    public func importText(_ text: String) {
+    public func importText(_ text: String, confirmSubscription: Bool = false) {
+        if let link = SubscriptionLink(text, automatic: true) {
+            if confirmSubscription {
+                pendingSubscription = link
+            } else {
+                addSubscription(link)
+            }
+            return
+        }
         let parsed = ProxyLinkParser.parse(text: text, xrayVlessPreference: settings.xrayVlessPreference)
         guard !parsed.isEmpty else {
             errorMessage = isRussian ? "Не удалось распознать профили" : "No valid proxy profiles found"
@@ -264,6 +271,7 @@ public final class AppState: ObservableObject {
         }
         do {
             _ = try db.saveProfiles(parsed, groupId: selectedGroupId)
+            searchText = ""
             reloadAll()
             toastMessage = isRussian ? "Импортировано профилей: \(parsed.count)" : "Imported \(parsed.count) profile(s)"
         } catch {
@@ -282,9 +290,11 @@ public final class AppState: ObservableObject {
                 toastMessage = isRussian ? "Резервная копия восстановлена" : "Backup restored"
                 return
             }
-            if let text = String(data: data, encoding: .utf8) {
-                importText(text)
+            guard let text = String(data: data, encoding: .utf8) else {
+                errorMessage = isRussian ? "Не удалось прочитать файл" : "Could not read the file"
+                return
             }
+            importText(text, confirmSubscription: true)
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -294,28 +304,83 @@ public final class AppState: ObservableObject {
         if url.isFileURL {
             importFile(url: url)
         } else {
-            importText(url.absoluteString)
+            importText(url.absoluteString, confirmSubscription: true)
         }
     }
 
-    public func updateSubscription(group: ProxyGroup) async {
-        guard group.isSubscription else { return }
-        isBusy = true
-        defer { isBusy = false }
+    func addSubscription(_ link: SubscriptionLink) {
+        let group = link.group(in: groups)
+        Task { await updateSubscription(group: group, selectAfterUpdate: true) }
+    }
+
+    func submitGroup(_ draft: ProxyGroup) {
+        var group = draft
+        group.name = group.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        group.url = group.url.trimmingCharacters(in: .whitespacesAndNewlines)
+        if group.isSubscription {
+            guard let link = SubscriptionLink(group.url) else {
+                errorMessage = subscriptionMessage(SubscriptionFetchError.invalidURL)
+                return
+            }
+            if group.id < 0 {
+                let existing = link.group(in: groups)
+                if existing.id >= 0 {
+                    addSubscription(link)
+                    return
+                }
+            }
+            group.url = link.url.absoluteString
+            if group.name.isEmpty { group.name = link.name ?? "" }
+            if group.subLastUpdate == 0 || groups.first(where: { $0.id == group.id })?.url != group.url {
+                Task { await updateSubscription(group: group, selectAfterUpdate: true) }
+                return
+            }
+        } else {
+            group.subMetadata = SubMetadata()
+            group.subLastUpdate = 0
+        }
+        if group.name.isEmpty { group.name = group.isSubscription ? "Subscription" : "Group" }
+        saveGroup(group)
+    }
+
+    public func updateSubscription(group: ProxyGroup, selectAfterUpdate: Bool = false) async {
+        guard group.isSubscription, !isUpdatingSubscription else { return }
+        isUpdatingSubscription = true
+        defer { isUpdatingSubscription = false }
+        let original = groups.first { $0.id == group.id }
         do {
             let result = try await SubscriptionFetcher.fetch(url: group.url, settings: settings)
-            _ = try db.saveProfiles(result.profiles, groupId: group.id, clearExisting: settings.subClearBeforeUpdate)
-            var updated = group
-            updated.subMetadata = result.metadata
-            updated.subLastUpdate = Int64(Date().timeIntervalSince1970)
-            if let title = result.title, !title.isEmpty, updated.name == "Subscription" {
-                updated.name = title
+            // A group can be edited or deleted while the request is in flight.
+            guard group.id < 0 || (original != nil && groups.first(where: { $0.id == group.id }) == original) else {
+                errorMessage = isRussian ? "Группа изменилась. Повторите обновление." : "Group changed. Please refresh again."
+                return
             }
-            _ = try db.saveGroup(updated)
-            reloadAll()
+            var updated = group
+            if updated.name.isEmpty || updated.name == "Subscription" {
+                let title = result.title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                updated.name = title.isEmpty ? (URL(string: group.url)?.host ?? "Subscription") : title
+            }
+            let saved = try db.saveGroup(updated, subscription: result, clearExisting: settings.subClearBeforeUpdate)
+            if selectAfterUpdate {
+                searchText = ""
+                selectGroup(saved.id)
+            } else {
+                reloadAll()
+            }
             toastMessage = isRussian ? "Подписка обновлена (\(result.profiles.count))" : "Subscription updated (\(result.profiles.count))"
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = subscriptionMessage(error)
+        }
+    }
+
+    private func subscriptionMessage(_ error: Error) -> String {
+        guard isRussian, let error = error as? SubscriptionFetchError else { return error.localizedDescription }
+        switch error {
+        case .invalidURL: return "Проверьте ссылку на подписку. Она должна начинаться с http:// или https://."
+        case .httpError(let code): return "Сервер подписки вернул ошибку HTTP \(code)."
+        case .emptyResponse: return "Сервер подписки вернул пустой ответ."
+        case .webPage: return "По ссылке открывается веб-страница. Скопируйте прямую ссылку на подписку."
+        case .noProfiles: return "В подписке не найдено серверов поддерживаемого формата."
         }
     }
 

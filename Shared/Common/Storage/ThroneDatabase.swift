@@ -49,10 +49,19 @@ public final class ThroneDatabase: @unchecked Sendable {
     }
 
     @discardableResult
-    public func saveGroup(_ group: ProxyGroup) throws -> ProxyGroup {
+    public func saveGroup(
+        _ group: ProxyGroup,
+        subscription: SubscriptionFetchResult? = nil,
+        clearExisting: Bool = false
+    ) throws -> ProxyGroup {
         let now = Int64(Date().timeIntervalSince1970)
         return try connection.transaction {
             var copy = group
+            if let subscription {
+                guard !subscription.profiles.isEmpty else { throw SubscriptionFetchError.noProfiles }
+                copy.subMetadata = subscription.metadata
+                copy.subLastUpdate = now
+            }
             if copy.id < 0 {
                 copy.id = try nextId(column: "group_last_id")
                 copy.createdAt = now
@@ -98,7 +107,31 @@ public final class ThroneDatabase: @unchecked Sendable {
                 "INSERT OR REPLACE INTO groups_order (group_id, display_order) VALUES (?, ?);",
                 bindings: [.int(copy.id), .int(Int64(copy.displayOrder))]
             )
+            if let subscription {
+                try mergeSubscriptionUnlocked(subscription.profiles, groupId: copy.id, clearExisting: clearExisting, now: now)
+            }
             return copy
+        }
+    }
+
+    // OutboundConfig.encodeJSON uses sorted keys. Match the complete configuration so that
+    // distinct TLS/transport options survive and unchanged servers keep their IDs and stats.
+    private func mergeSubscriptionUnlocked(_ incoming: [ProxyProfile], groupId: Int64, clearExisting: Bool, now: Int64) throws {
+        let rows = try connection.queryUnlocked(
+            "SELECT id, outbound_json FROM profiles WHERE gid = ? ORDER BY id;", bindings: [.int(groupId)]
+        )
+        var pending = Set(incoming.map(\.outboundJSON))
+        for row in rows {
+            if pending.remove(row.string("outbound_json")) == nil && clearExisting {
+                try connection.executeUnlocked("DELETE FROM profiles WHERE id = ?;", bindings: [.int(row.int("id"))])
+            }
+        }
+        for var profile in incoming where pending.remove(profile.outboundJSON) != nil {
+            profile.id = try nextId(column: "profile_last_id")
+            profile.groupId = groupId
+            profile.createdAt = now
+            profile.updatedAt = now
+            try upsertProfileUnlocked(profile)
         }
     }
 

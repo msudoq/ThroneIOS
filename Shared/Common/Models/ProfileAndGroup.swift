@@ -38,7 +38,10 @@ public struct SubMetadata: Codable, Equatable, Sendable {
 
     public init() {}
 
-    public var usedBytes: Int64 { upload + download }
+    public var usedBytes: Int64 {
+        let (sum, overflow) = upload.addingReportingOverflow(download)
+        return overflow ? Int64.max : sum
+    }
     public var remainingBytes: Int64 { max(0, total - usedBytes) }
     public var usageFraction: Double {
         guard total > 0 else { return 0 }
@@ -52,11 +55,14 @@ public struct SubMetadata: Codable, Equatable, Sendable {
             guard parts.count == 2 else { continue }
             let key = parts[0].trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
             let val = parts[1].trimmingCharacters(in: .whitespacesAndNewlines)
+            // Providers sometimes send decimals or an unlimited quota outside Int64.
+            guard let value = Int64(val) ?? Double(val).flatMap({ Int64(exactly: $0.rounded(.towardZero)) }),
+                  value >= 0 else { continue }
             switch key {
-            case "upload": meta.upload = Int64(Double(val) ?? 0)
-            case "download": meta.download = Int64(Double(val) ?? 0)
-            case "total": meta.total = Int64(Double(val) ?? 0)
-            case "expire": meta.expire = Int64(Double(val) ?? 0)
+            case "upload": meta.upload = value
+            case "download": meta.download = value
+            case "total": meta.total = value
+            case "expire": meta.expire = value
             default: break
             }
         }

@@ -9,6 +9,7 @@ public struct ProfilesTabView: View {
     @State private var isCreatingProfile = false
     @State private var editingGroup: ProxyGroup?
     @State private var isCreatingGroup = false
+    @State private var isAddingSubscription = false
     @State private var sharingProfile: ProxyProfile?
     @State private var showQRScanner = false
     @State private var showFileImporter = false
@@ -22,6 +23,10 @@ public struct ProfilesTabView: View {
             List {
                 vpnStatusCard
                 groupBarSection
+                if appState.isUpdatingSubscription {
+                    ProgressView(appState.t("profiles.loading_subscription"))
+                        .frame(maxWidth: .infinity)
+                }
                 if let group = appState.selectedGroup, group.isSubscription, group.subMetadata.total > 0 {
                     subscriptionBanner(group)
                 }
@@ -41,8 +46,15 @@ public struct ProfilesTabView: View {
                 ToolbarItemGroup(placement: .topBarTrailing) {
                     Menu {
                         Button {
+                            isAddingSubscription = true
+                        } label: {
+                            Label(appState.t("profiles.add_subscription"), systemImage: "link.badge.plus")
+                        }
+                        Button {
                             if let clip = UIPasteboard.general.string {
                                 appState.importText(clip)
+                            } else {
+                                appState.errorMessage = appState.isRussian ? "В буфере обмена нет текста" : "No text on the clipboard"
                             }
                         } label: {
                             Label(appState.t("profiles.import_clipboard"), systemImage: "doc.on.clipboard")
@@ -87,6 +99,7 @@ public struct ProfilesTabView: View {
                     } label: {
                         Image(systemName: "plus")
                     }
+                    .disabled(appState.isUpdatingSubscription)
                 }
             }
             .sheet(isPresented: $isCreatingProfile) {
@@ -97,6 +110,9 @@ public struct ProfilesTabView: View {
             }
             .sheet(isPresented: $isCreatingGroup) {
                 GroupEditorSheet(group: ProxyGroup(name: ""), isNew: true)
+            }
+            .sheet(isPresented: $isAddingSubscription) {
+                GroupEditorSheet(group: ProxyGroup(name: ""), isNew: true, subscriptionOnly: true)
             }
             .sheet(item: $editingGroup) { grp in
                 GroupEditorSheet(group: grp, isNew: false)
@@ -115,6 +131,8 @@ public struct ProfilesTabView: View {
                         TextEditor(text: $manualImportText)
                             .frame(minHeight: 180)
                             .font(.system(.caption, design: .monospaced))
+                            .autocorrectionDisabled()
+                            .textInputAutocapitalization(.never)
                     }
                     .navigationTitle(appState.isRussian ? "Импорт" : "Import")
                     .toolbar {
@@ -127,6 +145,7 @@ public struct ProfilesTabView: View {
                                 manualImportText = ""
                                 showManualImport = false
                             }
+                            .disabled(manualImportText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                         }
                     }
                 }
@@ -211,30 +230,19 @@ public struct ProfilesTabView: View {
 
     private var groupBarSection: some View {
         Section {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    ForEach(appState.groups) { grp in
-                        Button {
-                            appState.selectGroup(grp.id)
-                        } label: {
-                            HStack(spacing: 4) {
-                                if grp.isSubscription {
-                                    Image(systemName: "arrow.triangle.2.circlepath")
-                                        .font(.caption2)
-                                }
-                                Text(grp.name)
-                                    .font(.subheadline)
-                            }
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 6)
-                            .background(grp.id == appState.selectedGroupId ? Color.accentColor : Color.secondary.opacity(0.15))
-                            .foregroundColor(grp.id == appState.selectedGroupId ? .white : .primary)
-                            .clipShape(Capsule())
+            ScrollViewReader { reader in
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(appState.groups) { grp in
+                            groupButton(grp).id(grp.id)
                         }
-                        .buttonStyle(.plain)
                     }
+                    .padding(.vertical, 2)
                 }
-                .padding(.vertical, 2)
+                .onAppear { reader.scrollTo(appState.selectedGroupId, anchor: .center) }
+                .onChange(of: appState.selectedGroupId) { id in
+                    reader.scrollTo(id, anchor: .center)
+                }
             }
             if let grp = appState.selectedGroup {
                 HStack {
@@ -244,6 +252,7 @@ public struct ProfilesTabView: View {
                         Label(appState.t("profiles.edit_group"), systemImage: "slider.horizontal.3")
                             .font(.caption)
                     }
+                    .disabled(appState.isUpdatingSubscription)
                     Spacer()
                     if grp.isSubscription {
                         Button {
@@ -252,11 +261,32 @@ public struct ProfilesTabView: View {
                             Label(appState.t("profiles.update_sub"), systemImage: "arrow.clockwise")
                                 .font(.caption)
                         }
-                        .disabled(appState.isBusy)
+                        .disabled(appState.isBusy || appState.isUpdatingSubscription)
                     }
                 }
+                .buttonStyle(.borderless)
             }
         }
+    }
+
+    private func groupButton(_ group: ProxyGroup) -> some View {
+        let selected = group.id == appState.selectedGroupId
+        return Button {
+            appState.selectGroup(group.id)
+        } label: {
+            HStack(spacing: 4) {
+                if group.isSubscription {
+                    Image(systemName: "arrow.triangle.2.circlepath").font(.caption2)
+                }
+                Text(group.name).font(.subheadline)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .background(selected ? Color.accentColor : Color.secondary.opacity(0.15))
+            .foregroundColor(selected ? .white : .primary)
+            .clipShape(Capsule())
+        }
+        .buttonStyle(.plain)
     }
 
     private func subscriptionBanner(_ group: ProxyGroup) -> some View {
@@ -280,17 +310,22 @@ public struct ProfilesTabView: View {
     }
 
     private var profilesSection: some View {
-        Section {
-            if appState.filteredProfiles.isEmpty {
-                Text(appState.t("profiles.empty"))
+        let visible = appState.filteredProfiles
+        return Section {
+            if visible.isEmpty && !appState.isUpdatingSubscription {
+                Text(appState.t(appState.profiles.isEmpty ? "profiles.empty" : "profiles.no_matches"))
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .padding(.vertical, 12)
             } else {
                 let pinned = Set(appState.selectedGroup?.pinnedIds ?? [])
-                ForEach(appState.filteredProfiles) { profile in
+                ForEach(visible) { profile in
                     profileRow(profile, isPinned: pinned.contains(profile.id))
                 }
+            }
+        } header: {
+            if !appState.profiles.isEmpty {
+                Text("\(appState.t("profiles.servers")) · \(visible.count)")
             }
         }
     }

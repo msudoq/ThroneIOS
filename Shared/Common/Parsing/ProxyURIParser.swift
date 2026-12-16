@@ -24,7 +24,7 @@ public enum ProxyURIParser {
         }
 
         let query = queryDict(components)
-        let fragment = components.fragment?.removingPercentEncoding ?? ""
+        let fragment = components.fragment ?? ""
 
         switch scheme {
         case "vless":
@@ -44,6 +44,7 @@ public enum ProxyURIParser {
         case "socks", "socks5", "socks4", "socks4a":
             return parseSocks(scheme: scheme, components, query: query, fragment: fragment)
         case "http", "https":
+            guard SubscriptionLink(trimmed, automatic: true) == nil else { return nil }
             return parseHTTP(scheme: scheme, components, query: query, fragment: fragment)
         case "ssh":
             return parseSSH(components, query: query, fragment: fragment)
@@ -63,8 +64,7 @@ public enum ProxyURIParser {
         let query = queryDict(components)
         for key in ["url", "link", "uri", "config", "profile"] {
             if let value = query[key], !value.isEmpty {
-                let decoded = value.removingPercentEncoding ?? value
-                if let p = ProxyLinkParser.parse(text: decoded, xrayVlessPreference: xrayPreference).first {
+                if let p = ProxyLinkParser.parse(text: value, xrayVlessPreference: xrayPreference).first {
                     return p
                 }
             }
@@ -102,7 +102,7 @@ public enum ProxyURIParser {
         if payload.contains("@"), let c = URLComponents(string: raw) ?? fallbackURLComponents(raw),
            let host = c.host, !host.isEmpty {
             let q = queryDict(c)
-            let name = (c.fragment?.removingPercentEncoding).flatMap { $0.isEmpty ? nil : $0 } ?? "VMess \(host)"
+            let name = c.fragment.flatMap { $0.isEmpty ? nil : $0 } ?? "VMess \(host)"
             var cfg = OutboundConfig(type: .vmess, name: name)
             cfg.server = host
             cfg.serverPort = c.port ?? 443
@@ -159,12 +159,12 @@ public enum ProxyURIParser {
 
     private static func parseShadowsocks(_ raw: String) -> ProxyProfile? {
         let withoutScheme = String(raw.dropFirst("ss://".count))
-        let fragParts = withoutScheme.split(separator: "#", maxSplits: 1).map(String.init)
-        let mainPart = fragParts[0]
+        let fragParts = withoutScheme.split(separator: "#", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
+        guard let mainPart = fragParts.first, !mainPart.isEmpty else { return nil }
         let name = fragParts.count > 1 ? (fragParts[1].removingPercentEncoding ?? fragParts[1]) : ""
 
-        let queryParts = mainPart.split(separator: "?", maxSplits: 1).map(String.init)
-        let authorityPart = queryParts[0]
+        let queryParts = mainPart.split(separator: "?", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
+        guard let authorityPart = queryParts.first, !authorityPart.isEmpty else { return nil }
         let queryString = queryParts.count > 1 ? queryParts[1] : ""
         let query = parseQueryString(queryString)
 
@@ -175,7 +175,7 @@ public enum ProxyURIParser {
 
         if let atIdx = authorityPart.lastIndex(of: "@") {
             let userInfo = String(authorityPart[..<atIdx])
-            let hostPort = String(authorityPart[authorityPart.index(after: atIdx)...])
+            let hostPort = String(authorityPart[authorityPart.index(after: atIdx)...].prefix { $0 != "/" })
             (host, port) = ProxyLinkParser.splitHostPort(hostPort, defaultPort: 8388)
             let decodedInfo = ProxyLinkParser.decodeBase64Flexible(userInfo) ?? (userInfo.removingPercentEncoding ?? userInfo)
             let creds = decodedInfo.split(separator: ":", maxSplits: 1).map(String.init)
@@ -203,7 +203,7 @@ public enum ProxyURIParser {
         cfg.password = password
         if let pluginVal = query["plugin"], !pluginVal.isEmpty {
             let decodedPlugin = pluginVal.removingPercentEncoding ?? pluginVal
-            let pluginParts = decodedPlugin.split(separator: ";", maxSplits: 1).map(String.init)
+            let pluginParts = decodedPlugin.split(separator: ";", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
             cfg.plugin = pluginParts[0]
             if pluginParts.count > 1 { cfg.pluginOpts = pluginParts[1] }
         }
@@ -474,7 +474,7 @@ public enum ProxyURIParser {
     private static func parseQueryString(_ queryString: String) -> [String: String] {
         var result: [String: String] = [:]
         for pair in queryString.split(separator: "&") {
-            let kv = pair.split(separator: "=", maxSplits: 1).map(String.init)
+            let kv = pair.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
             let k = (kv[0].removingPercentEncoding ?? kv[0]).lowercased()
             let v = kv.count > 1 ? (kv[1].removingPercentEncoding ?? kv[1]) : ""
             result[k] = v

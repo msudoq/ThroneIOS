@@ -9,32 +9,45 @@ public struct GroupEditorSheet: View {
 
     @State private var group: ProxyGroup
     private let isNew: Bool
+    private let subscriptionOnly: Bool
 
-    public init(group: ProxyGroup, isNew: Bool) {
+    public init(group: ProxyGroup, isNew: Bool, subscriptionOnly: Bool = false) {
         _group = State(initialValue: group)
         self.isNew = isNew
+        self.subscriptionOnly = subscriptionOnly
+    }
+
+    private var invalidSubscription: Bool {
+        (subscriptionOnly || group.isSubscription) && SubscriptionLink(group.url) == nil
     }
 
     public var body: some View {
         NavigationStack {
             Form {
-                Section(appState.isRussian ? "Основные" : "General") {
-                    TextField(appState.isRussian ? "Название" : "Name", text: $group.name)
-                    Picker(appState.isRussian ? "Сортировка" : "Sort By", selection: $group.sortMethod) {
-                        Text(appState.isRussian ? "По умолчанию" : "Default").tag(0)
-                        Text(appState.isRussian ? "По задержке" : "Latency").tag(1)
-                        Text(appState.isRussian ? "По имени" : "Name").tag(2)
-                    }
-                    Toggle(appState.isRussian ? "По убыванию" : "Descending", isOn: $group.sortDescending)
-                }
-
                 Section(appState.isRussian ? "Подписка" : "Subscription") {
                     TextField("https://...", text: $group.url)
                         .keyboardType(.URL)
                         .autocorrectionDisabled()
                         .textInputAutocapitalization(.never)
-                    Toggle(appState.isRussian ? "Пропустить автообновление" : "Skip Auto Update", isOn: $group.skipAutoUpdate)
-                    Toggle(appState.isRussian ? "Удалять недоступные" : "Auto-clear Unavailable", isOn: $group.autoClearUnavailable)
+                    if invalidSubscription && group.isSubscription {
+                        Text(appState.t("profiles.invalid_subscription"))
+                            .font(.footnote)
+                            .foregroundStyle(.red)
+                    }
+                    TextField(appState.isRussian ? "Название (необязательно)" : "Name (optional)", text: $group.name)
+                }
+
+                if !subscriptionOnly {
+                    Section(appState.isRussian ? "Настройки группы" : "Group Settings") {
+                        Picker(appState.isRussian ? "Сортировка" : "Sort By", selection: $group.sortMethod) {
+                            Text(appState.isRussian ? "По умолчанию" : "Default").tag(0)
+                            Text(appState.isRussian ? "По задержке" : "Latency").tag(1)
+                            Text(appState.isRussian ? "По имени" : "Name").tag(2)
+                        }
+                        Toggle(appState.isRussian ? "По убыванию" : "Descending", isOn: $group.sortDescending)
+                        Toggle(appState.isRussian ? "Пропустить автообновление" : "Skip Auto Update", isOn: $group.skipAutoUpdate)
+                        Toggle(appState.isRussian ? "Удалять недоступные" : "Auto-clear Unavailable", isOn: $group.autoClearUnavailable)
+                    }
                 }
 
                 if !isNew && group.id != 0 {
@@ -48,19 +61,19 @@ public struct GroupEditorSheet: View {
                     }
                 }
             }
-            .navigationTitle(isNew ? appState.t("profiles.new_group") : appState.t("profiles.edit_group"))
+            .navigationTitle(subscriptionOnly ? appState.t("profiles.add_subscription") :
+                                appState.t(isNew ? "profiles.new_group" : "profiles.edit_group"))
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(appState.t("action.cancel")) { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(appState.t("action.save")) {
-                        if group.name.trimmingCharacters(in: .whitespaces).isEmpty {
-                            group.name = group.isSubscription ? "Subscription" : "Group"
-                        }
-                        appState.saveGroup(group)
+                    Button(appState.t(subscriptionOnly ? "action.add" : "action.save")) {
+                        appState.submitGroup(group)
                         dismiss()
                     }
+                    .disabled(invalidSubscription || appState.isUpdatingSubscription)
                 }
             }
         }

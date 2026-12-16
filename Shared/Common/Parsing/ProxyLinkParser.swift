@@ -4,7 +4,7 @@ import Foundation
 /// Xray JSON, Clash/Mihomo YAML, WireGuard/AmneziaWG `.conf`, and OpenVPN `.ovpn`.
 public enum ProxyLinkParser {
     public static func parse(text: String, xrayVlessPreference: Int = 1) -> [ProxyProfile] {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: "\u{FEFF}")))
         guard !trimmed.isEmpty else { return [] }
 
         // 1. OpenVPN raw config
@@ -35,7 +35,8 @@ public enum ProxyLinkParser {
         let uriList = parseURILines(trimmed, xrayPreference: xrayVlessPreference)
         if !uriList.isEmpty { return uriList }
 
-        if let decoded = decodeBase64Flexible(trimmed) {
+        let encoded = trimmed.prefix(7).lowercased() == "base64:" ? String(trimmed.dropFirst(7)) : trimmed
+        if let decoded = decodeBase64Flexible(encoded) {
             let inner = decoded.trimmingCharacters(in: .whitespacesAndNewlines)
             if inner != trimmed {
                 return parse(text: inner, xrayVlessPreference: xrayVlessPreference)
@@ -156,15 +157,25 @@ public enum ProxyLinkParser {
         guard let data = text.data(using: .utf8),
               let raw = try? JSONSerialization.jsonObject(with: data) else { return [] }
 
-        if let arr = raw as? [[String: Any]] {
-            return arr.compactMap { parseOutboundDict($0, xrayPreference: xrayPreference) }
+        // Providers can return a list of complete Xray configs, one per named server.
+        let objects = (raw as? [Any]) ?? [raw]
+        var profiles: [ProxyProfile] = []
+        for case let obj as [String: Any] in objects {
+            guard let outbounds = obj["outbounds"] as? [[String: Any]] else {
+                if let p = parseOutboundDict(obj, xrayPreference: xrayPreference) { profiles.append(p) }
+                continue
+            }
+            var parsed = outbounds.compactMap { parseOutboundDict($0, xrayPreference: xrayPreference) }
+            if parsed.count == 1, let name = obj["remarks"] as? String, !name.isEmpty {
+                parsed[0].config.name = name
+            }
+            profiles.append(contentsOf: parsed)
         }
+        if !profiles.isEmpty { return profiles }
         guard let obj = raw as? [String: Any] else { return [] }
 
         // Full sing-box or Xray config with `outbounds`
-        if let outbounds = obj["outbounds"] as? [[String: Any]] {
-            let parsed = outbounds.compactMap { parseOutboundDict($0, xrayPreference: xrayPreference) }
-            if !parsed.isEmpty { return parsed }
+        if let outbounds = obj["outbounds"] as? [[String: Any]], !outbounds.isEmpty, obj["inbounds"] != nil {
             // Preserve as full custom config if no standard outbounds extracted
             let isXray = obj["routing"] != nil && obj["route"] == nil
             var custom = OutboundConfig(type: .custom, name: isXray ? "Custom Xray Config" : "Custom Config")
@@ -173,10 +184,6 @@ public enum ProxyLinkParser {
             return [ProxyProfile(type: .custom, name: custom.name, outboundJSON: custom.encodeJSON())]
         }
 
-        // Single outbound object
-        if let single = parseOutboundDict(obj, xrayPreference: xrayPreference) {
-            return [single]
-        }
         return []
     }
 
@@ -184,25 +191,36 @@ public enum ProxyLinkParser {
         // Xray outbound format (`protocol`: "vless", etc.)
         if let proto = (dict["protocol"] as? String)?.lowercased() {
             if ["freedom", "blackhole", "dns"].contains(proto) { return nil }
-            if proto == "vless", let settings = dict["settings"] as? [String: Any] {
+            if proto == "vless" {
+                guard let settings = dict["settings"] as? [String: Any] else { return nil }
                 var cfg = OutboundConfig(type: .xrayvless, name: (dict["tag"] as? String) ?? "Xray VLESS")
-                if let vnext = (settings["vnext"] as? [[String: Any]])?.first {
-                    cfg.server = (vnext["address"] as? String) ?? ""
-                    cfg.serverPort = (vnext["port"] as? Int) ?? 443
-                    if let user = (vnext["users"] as? [[String: Any]])?.first {
-                        cfg.uuid = (user["id"] as? String) ?? ""
-                        cfg.flow = (user["flow"] as? String) ?? ""
-                        cfg.encryption = (user["encryption"] as? String) ?? "none"
-                    }
-                }
+                let server = (settings["vnext"] as? [[String: Any]])?.first ?? settings
+                let user = (server["users"] as? [[String: Any]])?.first ?? server
+                cfg.server = (server["address"] as? String) ?? ""
+                cfg.serverPort = (server["port"] as? Int) ?? 443
+                cfg.uuid = (user["id"] as? String) ?? ""
+                cfg.flow = (user["flow"] as? String) ?? ""
+                cfg.encryption = (user["encryption"] as? String) ?? "none"
+                guard !cfg.server.isEmpty, !cfg.uuid.isEmpty else { return nil }
                 if let stream = dict["streamSettings"] as? [String: Any] {
                     cfg.transport.type = (stream["network"] as? String) ?? ""
+                    if let transport = stream[cfg.transport.type + "Settings"] as? [String: Any] {
+                        cfg.transport.path = (transport["path"] as? String) ?? ""
+                        let headers = transport["headers"] as? [String: String]
+                        cfg.transport.host = (transport["host"] as? String) ?? headers?["Host"] ?? ""
+                        cfg.transport.serviceName = (transport["serviceName"] as? String) ?? ""
+                        cfg.transport.xhttpMode = (transport["mode"] as? String) ?? ""
+                        if let extra = transport["extra"] as? [String: Any],
+                           let data = try? JSONSerialization.data(withJSONObject: extra, options: .sortedKeys) {
+                            cfg.transport.xhttpExtraJSON = String(decoding: data, as: UTF8.self)
+                        }
+                    }
                     let sec = (stream["security"] as? String)?.lowercased() ?? ""
                     cfg.tls.enabled = (sec == "tls" || sec == "reality")
                     cfg.tls.realityEnabled = (sec == "reality")
                     if let r = stream["realitySettings"] as? [String: Any] {
                         cfg.tls.serverName = (r["serverName"] as? String) ?? ""
-                        cfg.tls.realityPublicKey = (r["publicKey"] as? String) ?? ""
+                        cfg.tls.realityPublicKey = (r["publicKey"] as? String) ?? (r["password"] as? String) ?? ""
                         cfg.tls.realityShortId = (r["shortId"] as? String) ?? ""
                         cfg.tls.utlsFingerprint = (r["fingerprint"] as? String) ?? ""
                     } else if let t = stream["tlsSettings"] as? [String: Any] {
@@ -215,7 +233,7 @@ public enum ProxyLinkParser {
             }
             var custom = OutboundConfig(type: .custom, name: (dict["tag"] as? String) ?? "Xray \(proto)")
             custom.customKind = "xray_outbound"
-            if let d = try? JSONSerialization.data(withJSONObject: dict, options: [.prettyPrinted]) {
+            if let d = try? JSONSerialization.data(withJSONObject: dict, options: [.prettyPrinted, .sortedKeys]) {
                 custom.customConfigJSON = String(data: d, encoding: .utf8) ?? "{}"
             }
             return ProxyProfile(type: .custom, name: custom.name, outboundJSON: custom.encodeJSON())
@@ -227,6 +245,7 @@ public enum ProxyLinkParser {
             return nil
         }
         var mappedType = OutboundType.canonical(rawType)
+        guard mappedType != .custom || rawType == "custom" else { return nil }
         let tag = (dict["tag"] as? String) ?? (dict["name"] as? String) ?? mappedType.displayName
         var cfg = OutboundConfig.fromThroneDesktopJSON(type: mappedType, dict: dict, fallbackName: tag)
         if mappedType == .vless && shouldUseXray(cfg, preference: xrayPreference) {
@@ -306,6 +325,7 @@ public enum ProxyLinkParser {
     private static func profileFromClashDict(_ d: [String: String], xrayPreference: Int) -> ProxyProfile? {
         guard let rawType = d["type"], let server = d["server"], !server.isEmpty else { return nil }
         var type = OutboundType.canonical(rawType)
+        guard type != .custom else { return nil }
         var cfg = OutboundConfig(type: type, name: d["name"] ?? "\(type.displayName) \(server)")
         cfg.server = server
         cfg.serverPort = Int(d["port"] ?? "") ?? cfg.serverPort

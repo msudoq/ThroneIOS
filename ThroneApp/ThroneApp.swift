@@ -21,6 +21,20 @@ struct ThroneApp: App {
                     }
                 }
                 .alert(
+                    appState.t("profiles.add_subscription"),
+                    isPresented: Binding(
+                        get: { appState.pendingSubscription != nil },
+                        set: { if !$0 { appState.pendingSubscription = nil } }
+                    ),
+                    presenting: appState.pendingSubscription
+                ) { link in
+                    Button(appState.t("action.add")) { appState.addSubscription(link) }
+                    Button(appState.t("action.cancel"), role: .cancel) {}
+                } message: { link in
+                    let host = link.url.host ?? ""
+                    Text(appState.isRussian ? "Загрузить серверы с \(host)?" : "Download servers from \(host)?")
+                }
+                .alert(
                     appState.isRussian ? "Ошибка" : "Error",
                     isPresented: Binding(
                         get: { appState.errorMessage != nil },
